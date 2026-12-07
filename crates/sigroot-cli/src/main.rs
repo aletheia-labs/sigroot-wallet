@@ -5,5 +5,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
 	let args = std::env::args_os().skip(1);
-	ExitCode::from(sigroot_cli::run(args, &mut io::stdout(), &mut io::stderr()))
+	let code =
+		sigroot_cli::run(args, &mut io::stdin().lock(), &mut io::stdout(), &mut io::stderr());
+	ExitCode::from(code)
 }
