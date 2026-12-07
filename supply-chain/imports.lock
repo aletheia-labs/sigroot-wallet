@@ -1,2 +1,167 @@
 
 # cargo-vet imports lock
+
+[[audits.bytecode-alliance.audits.num-traits]]
+who = "Andrew Brown <andrew.brown@intel.com>"
+criteria = "safe-to-deploy"
+version = "0.2.19"
+notes = "As advertised: a numeric library. The only `unsafe` is from some float-to-int conversions, which seems expected."
+
+[[audits.bytecode-alliance.audits.zeroize]]
+who = "Pat Hickey <p.hickey@f5.com>"
+criteria = "safe-to-deploy"
+delta = "1.8.1 -> 1.8.2"
+
+[[audits.google.audits.rand_core]]
+who = "Lukasz Anforowicz <lukasza@chromium.org>"
+criteria = "safe-to-deploy"
+version = "0.6.4"
+notes = """
+For more detailed unsafe review notes please see https://crrev.com/c/6362797
+"""
+aggregated-from = "https://chromium.googlesource.com/chromium/src/+/main/third_party/rust/chromium_crates_io/supply-chain/audits.toml?format=TEXT"
+
+[[audits.isrg.audits.rand_core]]
+who = "David Cook <dcook@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.6.4 -> 0.9.3"
+
+[[audits.isrg.audits.rand_core]]
+who = "J.C. Jones <jc@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.9.3 -> 0.9.5"
+
+[[audits.isrg.audits.rand_core]]
+who = "David Cook <dcook@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.9.5 -> 0.10.0"
+
+[[audits.isrg.audits.subtle]]
+who = "David Cook <dcook@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "2.5.0 -> 2.6.1"
+
+[[audits.mozilla.audits.cpufeatures]]
+who = "Alex Franchuk <afranchuk@mozilla.com>"
+criteria = "safe-to-deploy"
+version = "0.3.1"
+notes = """
+No dependencies aside from libc, and no use of std. Unsafe code is minimal and necessary.
+"""
+aggregated-from = "https://raw.githubusercontent.com/mozilla/cargo-vet/main/supply-chain/audits.toml"
+
+[[audits.mozilla.audits.rand_core]]
+who = "Alex Franchuk <afranchuk@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "0.10.0 -> 0.10.1"
+aggregated-from = "https://raw.githubusercontent.com/mozilla/cargo-vet/main/supply-chain/audits.toml"
+
+[[audits.mozilla.audits.subtle]]
+who = "Simon Friedberger <simon@mozilla.com>"
+criteria = "safe-to-deploy"
+version = "2.5.0"
+notes = "The goal is to provide some constant-time correctness for cryptographic implementations. The approach is reasonable, it is known to be insufficient but this is pointed out in the documentation."
+aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
+
+[[audits.mozilla.audits.zeroize]]
+who = "Benjamin Beurdouche <beurdouche@mozilla.com>"
+criteria = "safe-to-deploy"
+version = "1.8.1"
+notes = """
+This code DOES contain unsafe code required to internally call volatiles
+for deleting data. This is expected and documented behavior.
+"""
+aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
+
+[[audits.mozilla.audits.zeroize]]
+who = "Alex Franchuk <afranchuk@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "1.8.2 -> 1.9.1"
+notes = "Minor stylistic changes to unsafe blocks, many tests added/updated."
+aggregated-from = "https://raw.githubusercontent.com/mozilla/cargo-vet/main/supply-chain/audits.toml"
+
+[[audits.sigroot.audits.base16ct]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "1.0.0"
+notes = "Constant-time-ish hex encode/decode. Unsafe only from_utf8_unchecked after encode produces ASCII hex nibbles."
+
+[[audits.sigroot.audits.block-buffer]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.12.1"
+notes = "MaybeUninit block buffer for digests. Unsafe for init/pos/copy under Eager/Lazy invariants and ResetGuard; no I/O."
+
+[[audits.sigroot.audits.cmov]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.5.4"
+notes = "Constant-time conditional move. Soft masks plus arch asm (arm/riscv) and slice cast helpers; no I/O."
+
+[[audits.sigroot.audits.cpubits]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.1.1"
+notes = "Compile-time word-size selection macros (cfg_if-style). No unsafe; no I/O or ambient capabilities."
+
+[[audits.sigroot.audits.crypto-common]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.2.2"
+notes = "Trait/type aliases for crypto primitives. forbid(unsafe_code); no I/O."
+
+[[audits.sigroot.audits.hmac]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.13.0"
+notes = "HMAC via digest block API and SimpleHmac. No unsafe; key derivation pads/hashes to block size."
+
+[[audits.sigroot.audits.keccak]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.2.2"
+notes = "Keccak-f permutation. Soft/SIMD backends safe; aarch64 SHA3 uses NEON intrinsics behind cpufeatures gate."
+
+[[audits.sigroot.audits.pbkdf2]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.13.0"
+notes = "PBKDF2 PRF loop (HMAC). No unsafe; optional PHC/MCF string APIs."
+
+[[audits.sigroot.audits.rfc6979]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "RFC6979 deterministic k via HMAC_DRBG. No unsafe; depends on hmac/digest/crypto-bigint for crypto primitives."
+
+[[audits.sigroot.audits.sha3]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.12.0"
+notes = "SHA-3/Keccak wrappers over keccak + sponge-cursor. forbid(unsafe_code)."
+
+[[audits.sigroot.audits.signature]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "3.0.0"
+notes = "Digital signature traits. forbid(unsafe_code); no ambient capabilities."
+
+[[audits.sigroot.audits.sponge-cursor]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.1.0"
+notes = "Sponge absorb/squeeze cursor. Unsafe limited to LE byte views of [u64;N] and unreachable_unchecked behind RATE/pos invariants; const asserts on RATE."
+
+[[audits.sigroot.audits.wnaf]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+version = "0.14.1"
+notes = "wNAF table/form for elliptic-curve scalar mul. forbid(unsafe_code); pure arithmetic over group/primefield."
+
+[[audits.sigroot.audits.zeroize]]
+who = "Cezary Olborski <cezary.olborski@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "1.9.1 -> 1.9.2"
+notes = "Delta review of 1.9.2: optimized bulk zeroization via asm barrier or volatile fill; barrier on non-asm targets simplified to core::hint::black_box; new zeroize_bytes API. Reviewed unsafe in bulk.rs and call sites in lib.rs."
+
+[audits.zcash.audits]

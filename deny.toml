@@ -9,6 +9,7 @@ yanked = "deny"
 version = 2
 allow = ["MIT"]
 confidence-threshold = 0.95
+exceptions = [{ crate = "subtle", allow = ["BSD-3-Clause"] }]
 
 [bans]
 multiple-versions = "deny"
@@ -17,3 +18,4 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = ["https://github.com/aletheia-labs/sigroot"]
