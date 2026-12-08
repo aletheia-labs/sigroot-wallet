@@ -1,25 +1,20 @@
 //! Ethereum commands, using the wallet profile `eth-bip44-v1`.
 
-use std::fmt::Write as _;
-use std::fs::File;
-use std::io::{BufRead, Read, Write};
-use std::path::Path;
+use std::io::{BufRead, Write};
 
 use sigroot_eth::{
-	AccessList, Address, Calls, ChainId, Eip1559Tx, OsEntropy, Payload, Policy, Signer, SigningKey,
+	AccessList, Address, Calls, ChainId, Eip1559Tx, Payload, Policy, Signer, SigningKey,
 	Transaction, U256, hd,
 };
-use zeroize::Zeroizing;
 
 use crate::amount::Wei;
-use crate::args::{self, Account, SignOptions};
+use crate::args::{self, Account, EthSignOptions};
+use crate::consent;
 use crate::error::Error;
-use crate::fields::{FieldError, Fields};
-use crate::input::read_text;
-use crate::secret::{read_mnemonic, write_mnemonic};
-
-/// Size of the read buffer for transaction and policy files.
-const BUFFER_LEN: usize = 16 * 1024;
+use crate::fields::{FieldError, Fields, RECIPIENT, recipients};
+use crate::hex::Hex;
+use crate::input::read_file;
+use crate::secret::read_mnemonic;
 
 /// Gas used by a transfer without call data; a lower limit makes the transaction invalid.
 const MIN_GAS_LIMIT: u64 = 21_000;
@@ -32,18 +27,8 @@ const MAX_FEE_PER_GAS: &str = "max-fee-per-gas-wei";
 const MAX_PRIORITY_FEE_PER_GAS: &str = "max-priority-fee-per-gas-wei";
 const GAS_LIMIT: &str = "gas-limit";
 
-const RECIPIENT: &str = "recipient";
 const MAX_VALUE: &str = "max-value-wei";
 const MAX_FEE: &str = "max-fee-wei";
-const ANY: &str = "any";
-
-/// Creates a mnemonic file and returns the first address.
-pub(crate) fn new(out: &Path) -> Result<String, Error> {
-	let mnemonic = hd::generate_mnemonic(&mut OsEntropy).map_err(Error::Crypto)?;
-	let key = hd::derive_from_mnemonic(&mnemonic, "", 0).map_err(Error::Crypto)?;
-	write_mnemonic(out, &mnemonic)?;
-	Ok(format!("{}\n", key.address()))
-}
 
 /// Returns the address of an account.
 pub(crate) fn address(account: &Account) -> Result<String, Error> {
@@ -52,7 +37,7 @@ pub(crate) fn address(account: &Account) -> Result<String, Error> {
 
 /// Returns the signed transaction in hex, after the policy check and the user's consent.
 pub(crate) fn sign(
-	options: &SignOptions,
+	options: &EthSignOptions,
 	stdin: &mut impl BufRead,
 	stderr: &mut impl Write,
 ) -> Result<String, Error> {
@@ -67,10 +52,7 @@ pub(crate) fn sign(
 	// The mnemonic is read only for a transaction that the policy allows.
 	let key = signing_key(&options.account)?;
 	let preview = preview(&transfer, &tx, &key.address())?;
-	stderr.write_all(preview.as_bytes()).map_err(Error::Prompt)?;
-	if options.confirm {
-		confirm(stdin, stderr)?;
-	}
+	consent::obtain(&preview, options.confirm, stdin, stderr)?;
 	sign_verified(&tx, &key).map_err(Error::Crypto)
 }
 
@@ -86,16 +68,11 @@ fn sign_verified(tx: &Eip1559Tx<'_>, key: &SigningKey) -> Result<String, sigroot
 
 	let mut encoded = vec![0; tx.signed_len(&signature)?];
 	tx.encode_signed(&signature, &mut encoded)?;
-	let mut hex = String::from("0x");
-	for byte in encoded {
-		write!(hex, "{byte:02x}").map_err(|_| sigroot_eth::Error::InvalidEncoding)?;
-	}
-	hex.push('\n');
-	Ok(hex)
+	Ok(format!("0x{}\n", Hex(&encoded)))
 }
 
 fn preview(transfer: &Transfer, tx: &Eip1559Tx<'_>, from: &Address) -> Result<String, Error> {
-	let max_fee = tx.max_fee().ok_or(Error::Policy(sigroot_eth::Violation::Fee))?;
+	let max_fee = tx.max_fee().ok_or(Error::EthPolicy(sigroot_eth::Violation::Fee))?;
 	Ok(format!(
 		"Ethereum transfer\n  chain:   {}\n  nonce:   {}\n  from:    {from}\n  to:      {}\n  value:   {}\n  max fee: {}\n",
 		transfer.chain.get(),
@@ -104,34 +81,6 @@ fn preview(transfer: &Transfer, tx: &Eip1559Tx<'_>, from: &Address) -> Result<St
 		Wei(transfer.value),
 		Wei(max_fee),
 	))
-}
-
-/// Asks for consent, which is a line with exactly `yes`.
-fn confirm(stdin: &mut impl BufRead, stderr: &mut impl Write) -> Result<(), Error> {
-	writeln!(stderr, "Type 'yes' to sign, anything else to cancel:")
-		.and_then(|()| stderr.flush())
-		.map_err(Error::Prompt)?;
-	// One byte more than `yes` and a line break, so that a longer line does not match.
-	let mut answer = Vec::new();
-	stdin.take(5).read_until(b'\n', &mut answer).map_err(Error::Input)?;
-	match answer.as_slice() {
-		b"yes" | b"yes\n" => Ok(()),
-		_ => Err(Error::Cancelled),
-	}
-}
-
-/// Reads and parses a transaction or policy file.
-///
-/// The buffer is cleared as well, in case the file is a mnemonic given by mistake.
-fn read_file<T>(
-	path: &Path,
-	option: &'static str,
-	parse: impl FnOnce(&str) -> Result<T, FieldError>,
-) -> Result<T, Error> {
-	let mut file = File::open(path).map_err(|source| Error::File { option, source })?;
-	let mut buf = Zeroizing::new([0; BUFFER_LEN]);
-	let text = read_text(&mut file, buf.as_mut_slice(), option)?;
-	parse(text).map_err(|source| Error::Field { option, source })
 }
 
 /// Plain EIP-1559 value transfer, as described by a transaction file.
@@ -203,23 +152,9 @@ struct Limits {
 impl Limits {
 	fn parse(text: &str) -> Result<Self, FieldError> {
 		let fields = Fields::parse(text, &[CHAIN, MAX_VALUE, MAX_FEE], &[RECIPIENT])?;
-		fields.get(RECIPIENT)?;
-		let any = fields.all(RECIPIENT).find(|field| field.value == ANY);
-		let recipients = match any {
-			Some(field) if fields.all(RECIPIENT).nth(1).is_some() => {
-				return Err(FieldError::AnyWithOthers { line: field.line, key: RECIPIENT });
-			},
-			Some(_) => None,
-			None => Some(
-				fields
-					.all(RECIPIENT)
-					.map(|field| field.parse(Address::parse))
-					.collect::<Result<_, _>>()?,
-			),
-		};
 		Ok(Self {
 			chain: chain(&fields)?,
-			recipients,
+			recipients: recipients(&fields, Address::parse)?,
 			max_value: fields.get(MAX_VALUE)?.number()?,
 			max_fee: fields.get(MAX_FEE)?.number()?,
 		})
@@ -234,7 +169,7 @@ impl Limits {
 			calls: Calls::Deny,
 		}
 		.check(tx)
-		.map_err(Error::Policy)
+		.map_err(Error::EthPolicy)
 	}
 }
 

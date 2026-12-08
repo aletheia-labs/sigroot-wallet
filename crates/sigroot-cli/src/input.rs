@@ -1,7 +1,29 @@
+use std::fs::File;
 use std::io::{ErrorKind, Read};
+use std::path::Path;
 use std::str::FromStr;
 
+use zeroize::Zeroizing;
+
 use crate::error::Error;
+use crate::fields::FieldError;
+
+/// Size of the read buffer for transaction and policy files.
+const BUFFER_LEN: usize = 16 * 1024;
+
+/// Reads and parses a transaction or policy file.
+///
+/// The buffer is cleared as well, in case the file is a mnemonic given by mistake.
+pub(crate) fn read_file<T>(
+	path: &Path,
+	option: &'static str,
+	parse: impl FnOnce(&str) -> Result<T, FieldError>,
+) -> Result<T, Error> {
+	let mut file = File::open(path).map_err(|source| Error::File { option, source })?;
+	let mut buf = Zeroizing::new([0; BUFFER_LEN]);
+	let text = read_text(&mut file, buf.as_mut_slice(), option)?;
+	parse(text).map_err(|source| Error::Field { option, source })
+}
 
 /// Reads all of `source` into `buf` and returns it as text.
 ///

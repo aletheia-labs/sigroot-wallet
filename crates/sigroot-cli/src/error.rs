@@ -1,6 +1,6 @@
 use std::{fmt, io};
 
-use sigroot_eth::Violation;
+use sigroot_btc::SignError;
 
 use crate::args::UsageError;
 use crate::fields::FieldError;
@@ -13,17 +13,32 @@ use crate::{EXIT_CANCELLED, EXIT_FAILURE, EXIT_POLICY, EXIT_USAGE};
 #[derive(Debug)]
 pub(crate) enum Error {
 	Usage(UsageError),
-	File { option: &'static str, source: io::Error },
-	TooLong { option: &'static str },
-	NotText { option: &'static str },
-	Permissions { option: &'static str },
-	Field { option: &'static str, source: FieldError },
+	File {
+		option: &'static str,
+		source: io::Error,
+	},
+	TooLong {
+		option: &'static str,
+	},
+	NotText {
+		option: &'static str,
+	},
+	Permissions {
+		option: &'static str,
+	},
+	Field {
+		option: &'static str,
+		source: FieldError,
+	},
 	Mnemonic(sigroot_eth::Error),
 	Crypto(sigroot_eth::Error),
 	Input(io::Error),
 	Output(io::Error),
 	Prompt(io::Error),
-	Policy(Violation),
+	/// Bitcoin amounts that do not add up.
+	Amounts,
+	EthPolicy(sigroot_eth::Violation),
+	BtcPolicy(sigroot_btc::Violation),
 	OpenPolicy,
 	Cancelled,
 }
@@ -32,7 +47,7 @@ impl Error {
 	pub(crate) fn exit_code(&self) -> u8 {
 		match self {
 			Self::Usage(_) => EXIT_USAGE,
-			Self::Policy(_) | Self::OpenPolicy => EXIT_POLICY,
+			Self::EthPolicy(_) | Self::BtcPolicy(_) | Self::OpenPolicy => EXIT_POLICY,
 			Self::Cancelled => EXIT_CANCELLED,
 			_ => EXIT_FAILURE,
 		}
@@ -61,7 +76,11 @@ impl fmt::Display for Error {
 			Self::Input(error) => write!(f, "cannot read standard input: {error}"),
 			Self::Output(error) => write!(f, "cannot write to standard output: {error}"),
 			Self::Prompt(error) => write!(f, "cannot write to standard error: {error}"),
-			Self::Policy(violation) => write!(f, "refused by policy: {violation}"),
+			Self::Amounts => f.write_str(
+				"--tx file: the outputs exceed the inputs, or a sum exceeds 21 million BTC",
+			),
+			Self::EthPolicy(violation) => write!(f, "refused by policy: {violation}"),
+			Self::BtcPolicy(violation) => write!(f, "refused by policy: {violation}"),
 			Self::OpenPolicy => {
 				f.write_str("refused by policy: --no-confirm requires a list of recipients")
 			},
@@ -73,5 +92,15 @@ impl fmt::Display for Error {
 impl From<UsageError> for Error {
 	fn from(error: UsageError) -> Self {
 		Self::Usage(error)
+	}
+}
+
+impl From<SignError> for Error {
+	fn from(error: SignError) -> Self {
+		match error {
+			SignError::Policy(violation) => Self::BtcPolicy(violation),
+			SignError::Failed(error) => Self::Crypto(error),
+			_ => Self::Crypto(sigroot_btc::Error::Unsupported),
+		}
 	}
 }

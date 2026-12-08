@@ -5,9 +5,12 @@ compile_error!("sigroot-cli supports only Linux and macOS");
 
 mod amount;
 mod args;
+mod btc;
+mod consent;
 mod error;
 mod eth;
 mod fields;
+mod hex;
 mod input;
 mod secret;
 
@@ -33,21 +36,27 @@ sigroot: offline command-line wallet
 Status: pre-alpha. Not audited, not for use with real assets.
 
 Usage:
-  sigroot eth new     --out FILE
+  sigroot new         --out FILE
   sigroot eth address --mnemonic-file FILE [--index N]
   sigroot eth sign    --mnemonic-file FILE --tx FILE --policy FILE [--index N] [--no-confirm]
+  sigroot btc address --mnemonic-file FILE --profile PROFILE [--change] [--index N]
+  sigroot btc sign    --mnemonic-file FILE --profile PROFILE --tx FILE --policy FILE [--no-confirm]
   sigroot --help | --version
 
 Commands:
-  eth new      Write a new 24-word mnemonic to a new file and print its first address
-  eth address  Print an address
+  new          Write a new 24-word mnemonic to a new file
+  eth address  Print an Ethereum address
   eth sign     Sign an EIP-1559 transfer allowed by the policy and print it
+  btc address  Print a Bitcoin mainnet address
+  btc sign     Sign a Bitcoin mainnet transaction allowed by the policy and print it
 
 Options:
   --out FILE            File to create for the mnemonic; must not exist
   --mnemonic-file FILE  File with 12 or 24 words, accessible only to its owner
+  --profile PROFILE     btc-bip84-v1 (P2WPKH) or btc-bip86-v1 (Taproot)
   --tx FILE             Transaction to sign
   --policy FILE         Limits the transaction must satisfy
+  --change              Use the change branch instead of the receiving branch
   --index N             Address index, 0 by default
   --no-confirm          Do not ask before signing; the policy must list recipients
   -h, --help            Print this help
@@ -80,9 +89,14 @@ fn execute(
 	let output = match args::parse(args)? {
 		Command::Help => HELP.to_owned(),
 		Command::Version => format!("sigroot {}\n", env!("CARGO_PKG_VERSION")),
-		Command::EthNew { out } => eth::new(&out)?,
+		Command::New { out } => {
+			secret::create_mnemonic(&out)?;
+			String::new()
+		},
 		Command::EthAddress { account } => eth::address(&account)?,
 		Command::EthSign(options) => eth::sign(&options, stdin, stderr)?,
+		Command::BtcAddress(options) => btc::address(&options)?,
+		Command::BtcSign(options) => btc::sign(&options, stdin, stderr)?,
 	};
 	stdout.write_all(output.as_bytes()).and_then(|()| stdout.flush()).map_err(Error::Output)
 }

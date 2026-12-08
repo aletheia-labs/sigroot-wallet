@@ -1,10 +1,12 @@
 //! Runs the Ethereum commands of the built `sigroot` binary on public test data.
 
+mod common;
+
 use std::fs::{self, Permissions};
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+
+use common::{Dir, Run};
 
 const MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 const ADDRESS: &str = "0xF278cF59F82eDcf871d630F28EcC8056f25C1cdb\n";
@@ -26,79 +28,11 @@ max-fee-wei = 500000000000000
 /// Output of the `offline_signer` example of sigroot at the pinned commit, for the same fields.
 const SIGNED: &str = "0x02f8730180843b9aca008504a817c800825208943535353535353535353535353535353535353535880de0b6b3a764000080c001a01d6f45d00b3ef0c3aa402959b99d9d9e85014867612587f50b83b9fbcc899061a011b4a457caf778d37491a9c68d2ada56920503eb4ef8a654947daccac2cac1e4\n";
 
-struct Run {
-	code: Option<i32>,
-	stdout: String,
-	stderr: String,
+fn dir(test: &str) -> io::Result<Dir> {
+	Dir::new(test, MNEMONIC, TX, POLICY)
 }
-
-impl Run {
-	#[track_caller]
-	fn assert_ok(&self, stdout: &str) {
-		assert_eq!(self.code, Some(0), "{}", self.stderr);
-		assert_eq!(self.stdout, stdout);
-	}
-
-	#[track_caller]
-	fn assert_fails(&self, code: i32, message: &str) {
-		assert_eq!(self.code, Some(code), "{}", self.stderr);
-		assert_eq!(self.stdout, "");
-		assert!(self.stderr.contains(message), "expected {message:?} in {:?}", self.stderr);
-	}
-}
-
-/// Directory with input files, separate for each test.
-struct Dir(PathBuf);
 
 impl Dir {
-	fn new(test: &str) -> io::Result<Self> {
-		let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
-		if path.exists() {
-			fs::remove_dir_all(&path)?;
-		}
-		fs::create_dir_all(&path)?;
-		let dir = Self(path);
-		dir.write("mnemonic", MNEMONIC)?;
-		dir.write("tx", TX)?;
-		dir.write("policy", POLICY)?;
-		Ok(dir)
-	}
-
-	fn write(&self, name: &str, content: &str) -> io::Result<()> {
-		let path = self.0.join(name);
-		fs::write(&path, content)?;
-		fs::set_permissions(path, Permissions::from_mode(0o600))
-	}
-
-	/// Runs the binary in this directory and checks that no test mnemonic word is printed.
-	fn run(&self, args: &[&str], stdin: &str) -> io::Result<Run> {
-		let mut child = Command::new(env!("CARGO_BIN_EXE_sigroot"))
-			.args(args)
-			.current_dir(&self.0)
-			.stdin(Stdio::piped())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::piped())
-			.spawn()?;
-		if let Some(mut pipe) = child.stdin.take() {
-			match pipe.write_all(stdin.as_bytes()) {
-				// The program may exit without reading its input.
-				Err(error) if error.kind() != io::ErrorKind::BrokenPipe => return Err(error),
-				_ => {},
-			}
-		}
-		let output = child.wait_with_output()?;
-		let run = Run {
-			code: output.status.code(),
-			stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-			stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-		};
-		for text in [&run.stdout, &run.stderr] {
-			let mut words = text.split(|c: char| !c.is_ascii_alphanumeric());
-			assert!(!words.any(|word| ["abandon", "art"].contains(&word)), "secret in {text:?}");
-		}
-		Ok(run)
-	}
-
 	fn sign(&self, extra: &[&str], stdin: &str) -> io::Result<Run> {
 		let mut args =
 			vec!["eth", "sign", "--mnemonic-file", "mnemonic", "--tx", "tx", "--policy", "policy"];
@@ -115,7 +49,7 @@ impl Dir {
 
 #[test]
 fn signs_with_consent() -> io::Result<()> {
-	let dir = Dir::new("signs_with_consent")?;
+	let dir = dir("signs_with_consent")?;
 	for answer in ["yes\n", "yes"] {
 		let run = dir.sign(&[], answer)?;
 		run.assert_ok(SIGNED);
@@ -138,7 +72,7 @@ fn signs_with_consent() -> io::Result<()> {
 
 #[test]
 fn signs_without_confirmation() -> io::Result<()> {
-	let dir = Dir::new("signs_without_confirmation")?;
+	let dir = dir("signs_without_confirmation")?;
 	let run = dir.sign(&["--no-confirm"], "")?;
 	run.assert_ok(SIGNED);
 	assert!(!run.stderr.contains("Type 'yes'"));
@@ -152,7 +86,7 @@ fn signs_without_confirmation() -> io::Result<()> {
 
 #[test]
 fn cancels_without_consent() -> io::Result<()> {
-	let dir = Dir::new("cancels_without_consent")?;
+	let dir = dir("cancels_without_consent")?;
 	for answer in ["no\n", "\n", "", "y\n", "YES\n", " yes\n", "yes \n", "yesyes\n", "no\nyes\n"] {
 		dir.sign(&[], answer)?.assert_fails(4, "cancelled");
 	}
@@ -161,7 +95,7 @@ fn cancels_without_consent() -> io::Result<()> {
 
 #[test]
 fn policy_refuses() -> io::Result<()> {
-	let dir = Dir::new("policy_refuses")?;
+	let dir = dir("policy_refuses")?;
 	for (from, to, message) in [
 		("chain = 1", "chain = 5", "chain id not allowed"),
 		("0x3535353535353535353535353535353535353535", ADDRESS.trim(), "recipient not allowed"),
@@ -184,7 +118,7 @@ fn policy_refuses() -> io::Result<()> {
 
 #[test]
 fn policy_accepts_listed_recipients_and_exact_limits() -> io::Result<()> {
-	let dir = Dir::new("policy_accepts_listed_recipients_and_exact_limits")?;
+	let dir = dir("policy_accepts_listed_recipients_and_exact_limits")?;
 	let policy = POLICY
 		.replace("= 2000000000000000000", "= 1000000000000000000")
 		.replace("= 500000000000000", "= 420000000000000");
@@ -195,7 +129,7 @@ fn policy_accepts_listed_recipients_and_exact_limits() -> io::Result<()> {
 
 #[test]
 fn rejects_malformed_transaction() -> io::Result<()> {
-	let dir = Dir::new("rejects_malformed_transaction")?;
+	let dir = dir("rejects_malformed_transaction")?;
 	for (from, to, message) in [
 		("nonce = 0\n", "", "missing key 'nonce'"),
 		("nonce = 0\n", "nonce = 0\nnonce = 0\n", "line 3: repeated key 'nonce'"),
@@ -228,7 +162,7 @@ fn rejects_malformed_transaction() -> io::Result<()> {
 
 #[test]
 fn rejects_invalid_gas_parameters() -> io::Result<()> {
-	let dir = Dir::new("rejects_invalid_gas_parameters")?;
+	let dir = dir("rejects_invalid_gas_parameters")?;
 	// Without the mnemonic file, these errors show that the transaction is checked first.
 	fs::remove_file(dir.0.join("mnemonic"))?;
 	for (from, to, message) in [
@@ -255,7 +189,7 @@ fn rejects_invalid_gas_parameters() -> io::Result<()> {
 
 #[test]
 fn rejects_incomplete_policy() -> io::Result<()> {
-	let dir = Dir::new("rejects_incomplete_policy")?;
+	let dir = dir("rejects_incomplete_policy")?;
 	for key in ["chain", "recipient", "max-value-wei", "max-fee-wei"] {
 		let policy: String =
 			POLICY.split_inclusive('\n').filter(|line| !line.starts_with(key)).collect();
@@ -271,7 +205,7 @@ fn rejects_incomplete_policy() -> io::Result<()> {
 
 #[test]
 fn rejects_invalid_mnemonic_file() -> io::Result<()> {
-	let dir = Dir::new("rejects_invalid_mnemonic_file")?;
+	let dir = dir("rejects_invalid_mnemonic_file")?;
 	for (content, message) in [
 		(MNEMONIC.replace("art", "abandon"), "invalid checksum"),
 		(MNEMONIC.replace("art", "artt"), "a word is not in the English BIP-39 list"),
@@ -298,7 +232,7 @@ fn rejects_invalid_mnemonic_file() -> io::Result<()> {
 
 #[test]
 fn misplaced_mnemonic_is_not_repeated() -> io::Result<()> {
-	let dir = Dir::new("misplaced_mnemonic_is_not_repeated")?;
+	let dir = dir("misplaced_mnemonic_is_not_repeated")?;
 	// `Dir::run` checks the output for the words.
 	let file = ["eth", "sign", "--mnemonic-file", "mnemonic"];
 	dir.run(&[&file[..], &["--tx", "mnemonic", "--policy", "policy"]].concat(), "")?
@@ -314,7 +248,7 @@ fn misplaced_mnemonic_is_not_repeated() -> io::Result<()> {
 
 #[test]
 fn derives_addresses() -> io::Result<()> {
-	let dir = Dir::new("derives_addresses")?;
+	let dir = dir("derives_addresses")?;
 	dir.address(&[])?.assert_ok(ADDRESS);
 	dir.address(&["--index", "0"])?.assert_ok(ADDRESS);
 	let other = dir.address(&["--index", "1"])?;
@@ -331,9 +265,9 @@ fn derives_addresses() -> io::Result<()> {
 
 #[test]
 fn creates_mnemonic_file() -> io::Result<()> {
-	let dir = Dir::new("creates_mnemonic_file")?;
-	let created = dir.run(&["eth", "new", "--out", "new"], "")?;
-	assert_eq!(created.code, Some(0), "{}", created.stderr);
+	let dir = dir("creates_mnemonic_file")?;
+	let created = dir.run(&["new", "--out", "new"], "")?;
+	created.assert_ok("");
 	assert_eq!(created.stderr, "");
 
 	let path = dir.0.join("new");
@@ -341,13 +275,15 @@ fn creates_mnemonic_file() -> io::Result<()> {
 	assert_eq!(content.split(' ').count(), 24);
 	assert!(content.ends_with('\n'));
 	assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
-	// The address is the whole output, so it contains no word of the mnemonic.
-	dir.run(&["eth", "address", "--mnemonic-file", "new"], "")?.assert_ok(&created.stdout);
+	for args in [&["eth", "address"][..], &["btc", "address", "--profile", "btc-bip86-v1"]] {
+		let address = dir.run(&[args, &["--mnemonic-file", "new"]].concat(), "")?;
+		assert_eq!(address.code, Some(0), "{}", address.stderr);
+	}
 
-	dir.run(&["eth", "new", "--out", "new"], "")?.assert_fails(1, "--out file: ");
+	dir.run(&["new", "--out", "new"], "")?.assert_fails(1, "--out file: ");
 	assert_eq!(fs::read_to_string(&path)?, content);
 
-	dir.run(&["eth", "new", "--out", "other"], "")?;
+	dir.run(&["new", "--out", "other"], "")?.assert_ok("");
 	assert_ne!(fs::read_to_string(dir.0.join("other"))?, content);
 	Ok(())
 }

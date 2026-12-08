@@ -5,7 +5,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use sigroot_eth::hd::Mnemonic;
+use sigroot_eth::OsEntropy;
+use sigroot_eth::hd::{self, Mnemonic};
 use zeroize::Zeroizing;
 
 use crate::args::{MNEMONIC_FILE, OUT};
@@ -28,8 +29,14 @@ pub(crate) fn read_mnemonic(path: &Path) -> Result<Mnemonic, Error> {
 	Mnemonic::parse(phrase).map_err(Error::Mnemonic)
 }
 
+/// Generates a 24-word mnemonic and writes it to a new file.
+pub(crate) fn create_mnemonic(path: &Path) -> Result<(), Error> {
+	let mnemonic = hd::generate_mnemonic(&mut OsEntropy).map_err(Error::Crypto)?;
+	write_mnemonic(path, &mnemonic)
+}
+
 /// Writes a mnemonic to a new file that only its owner can access.
-pub(crate) fn write_mnemonic(path: &Path, mnemonic: &Mnemonic) -> Result<(), Error> {
+fn write_mnemonic(path: &Path, mnemonic: &Mnemonic) -> Result<(), Error> {
 	let file_error = |source| Error::File { option: OUT, source };
 	let mut file = OpenOptions::new()
 		.write(true)
