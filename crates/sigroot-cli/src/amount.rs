@@ -7,9 +7,30 @@ impl fmt::Display for Wei {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let whole = self.0 / 1_000_000_000_000_000_000;
 		let fraction = format!("{:018}", self.0 % 1_000_000_000_000_000_000);
-		let fraction = fraction.trim_end_matches('0');
-		let point = if fraction.is_empty() { "" } else { "." };
-		write!(f, "{whole}{point}{fraction} ETH ({} wei)", self.0)
+		write!(f, "{whole}{} ETH ({} wei)", Fraction(&fraction), self.0)
+	}
+}
+
+/// Amount in satoshi, displayed in BTC and satoshi.
+pub(crate) struct Sat(pub(crate) u64);
+
+impl fmt::Display for Sat {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let whole = self.0 / 100_000_000;
+		let fraction = format!("{:08}", self.0 % 100_000_000);
+		write!(f, "{whole}{} BTC ({} sat)", Fraction(&fraction), self.0)
+	}
+}
+
+/// Digits after the decimal point, displayed with the point and without trailing zeros.
+struct Fraction<'a>(&'a str);
+
+impl fmt::Display for Fraction<'_> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self.0.trim_end_matches('0') {
+			"" => Ok(()),
+			digits => write!(f, ".{digits}"),
+		}
 	}
 }
 
@@ -31,6 +52,19 @@ mod tests {
 			),
 		] {
 			assert_eq!(Wei(wei).to_string(), expected);
+		}
+	}
+
+	#[test]
+	fn displays_btc_and_sat() {
+		for (sat, expected) in [
+			(0, "0 BTC (0 sat)"),
+			(1, "0.00000001 BTC (1 sat)"),
+			(29_000, "0.00029 BTC (29000 sat)"),
+			(100_000_000, "1 BTC (100000000 sat)"),
+			(2_100_000_000_000_000, "21000000 BTC (2100000000000000 sat)"),
+		] {
+			assert_eq!(Sat(sat).to_string(), expected);
 		}
 	}
 }

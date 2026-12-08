@@ -11,6 +11,7 @@ repository = "https://github.com/aletheia-labs/sigroot-wallet"
 publish = false
 
 [workspace.dependencies]
+sigroot-btc = { git = "https://github.com/aletheia-labs/sigroot", rev = "5effd1af288bbfa8814554ddcee654151155e35d", version = "0.1.0", default-features = false }
 sigroot-eth = { git = "https://github.com/aletheia-labs/sigroot", rev = "5effd1af288bbfa8814554ddcee654151155e35d", version = "0.1.0", default-features = false }
 zeroize = { version = "1.9.2", default-features = false }
 

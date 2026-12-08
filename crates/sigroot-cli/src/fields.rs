@@ -5,6 +5,10 @@ use std::str::FromStr;
 
 use crate::input::decimal;
 
+/// Policy key with an allowed recipient, common to all chains.
+pub(crate) const RECIPIENT: &str = "recipient";
+const ANY: &str = "any";
+
 /// Problem in a file. Holds known keys and line numbers, never text from the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldError {
@@ -12,6 +16,7 @@ pub(crate) enum FieldError {
 	UnknownKey { line: usize },
 	Repeated { line: usize, key: &'static str },
 	Missing { key: &'static str },
+	Parts { line: usize, key: &'static str },
 	Number { line: usize, key: &'static str },
 	Value { line: usize, key: &'static str, source: sigroot_eth::Error },
 	AnyWithOthers { line: usize, key: &'static str },
@@ -26,6 +31,7 @@ impl fmt::Display for FieldError {
 			Self::UnknownKey { line } => write!(f, "line {line}: unknown key"),
 			Self::Repeated { line, key } => write!(f, "line {line}: repeated key '{key}'"),
 			Self::Missing { key } => write!(f, "missing key '{key}'"),
+			Self::Parts { line, key } => write!(f, "line {line}: '{key}' has a wrong format"),
 			Self::Number { line, key } => {
 				write!(f, "line {line}: '{key}' is not a decimal number in range")
 			},
@@ -68,6 +74,29 @@ impl Field<'_> {
 	pub(crate) fn number<T: FromStr>(&self) -> Result<T, FieldError> {
 		decimal(self.value).ok_or(FieldError::Number { line: self.line, key: self.key })
 	}
+
+	/// Converts the value from a decimal number that is at most `max`.
+	pub(crate) fn number_up_to<T: FromStr + PartialOrd>(&self, max: T) -> Result<T, FieldError> {
+		let number = self.number()?;
+		if number > max {
+			return Err(FieldError::Number { line: self.line, key: self.key });
+		}
+		Ok(number)
+	}
+}
+
+impl<'a> Field<'a> {
+	/// Splits the value into exactly `N` parts separated by single spaces.
+	pub(crate) fn parts<const N: usize>(&self) -> Result<[Self; N], FieldError> {
+		self.split(' ')
+	}
+
+	/// Splits the value into exactly `N` parts. Each part keeps the line and key for errors.
+	pub(crate) fn split<const N: usize>(&self, separator: char) -> Result<[Self; N], FieldError> {
+		let parts: Vec<Self> =
+			self.value.split(separator).map(|value| Self { value, ..*self }).collect();
+		parts.try_into().map_err(|_| FieldError::Parts { line: self.line, key: self.key })
+	}
 }
 
 /// All lines of a file.
@@ -106,7 +135,31 @@ impl<'a> Fields<'a> {
 
 	/// Returns every line with `key`.
 	pub(crate) fn all(&self, key: &'static str) -> impl Iterator<Item = Field<'a>> {
-		self.0.iter().copied().filter(move |field| field.key == key)
+		self.iter().filter(move |field| field.key == key)
+	}
+
+	/// Returns every line, in the order of the file.
+	pub(crate) fn iter(&self) -> impl Iterator<Item = Field<'a>> {
+		self.0.iter().copied()
+	}
+}
+
+/// Reads the allowed recipients of a policy: a list, or `None` for an explicit `any`.
+pub(crate) fn recipients<T>(
+	fields: &Fields<'_>,
+	parser: impl Fn(&str) -> Result<T, sigroot_eth::Error>,
+) -> Result<Option<Vec<T>>, FieldError> {
+	fields.get(RECIPIENT)?;
+	match fields.all(RECIPIENT).find(|field| field.value == ANY) {
+		Some(field) if fields.all(RECIPIENT).nth(1).is_some() => {
+			Err(FieldError::AnyWithOthers { line: field.line, key: RECIPIENT })
+		},
+		Some(_) => Ok(None),
+		None => fields
+			.all(RECIPIENT)
+			.map(|field| field.parse(&parser))
+			.collect::<Result<_, _>>()
+			.map(Some),
 	}
 }
 
@@ -138,6 +191,19 @@ mod tests {
 		assert_eq!(error("a = 1\nc = 2"), Some(FieldError::UnknownKey { line: 2 }));
 		assert_eq!(error(" a = 1"), Some(FieldError::UnknownKey { line: 1 }));
 		assert_eq!(error("a = 1\na = 1"), Some(FieldError::Repeated { line: 2, key: "a" }));
+	}
+
+	#[test]
+	fn splits_values() -> Result<(), FieldError> {
+		let fields = Fields::parse("a = 1 2", &["a"], &[])?;
+		let [first, second] = fields.get("a")?.parts()?;
+		assert_eq!((first.number(), second.number_up_to(2)), (Ok(1u8), Ok(2u8)));
+		assert!(second.number_up_to(1u8).is_err());
+		for text in ["a = 1", "a = 1 2 3", "a = 1 2 "] {
+			let field = Fields::parse(text, &["a"], &[])?.get("a")?;
+			assert!(field.parts::<2>().is_err(), "{text:?}");
+		}
+		Ok(())
 	}
 
 	#[test]

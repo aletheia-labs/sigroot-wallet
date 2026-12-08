@@ -211,6 +211,7 @@ dependencies = [
  "elliptic-curve",
  "primeorder",
  "sha2",
+ "signature",
  "wnaf",
 ]
 
@@ -296,6 +297,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ripemd"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dd4211456b4172d7e44261920c25acf07367c4f04bb5f5d54fc21b090d9b159"
+dependencies = [
+ "digest",
+]
+
+[[package]]
 name = "sec1"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -342,9 +352,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sigroot-btc"
+version = "0.1.0"
+source = "git+https://github.com/aletheia-labs/sigroot?rev=5effd1af288bbfa8814554ddcee654151155e35d#5effd1af288bbfa8814554ddcee654151155e35d"
+dependencies = [
+ "hmac",
+ "k256",
+ "ripemd",
+ "sha2",
+ "sigroot-core",
+ "sigroot-hd",
+ "zeroize",
+]
+
+[[package]]
 name = "sigroot-cli"
 version = "0.1.0"
 dependencies = [
+ "sigroot-btc",
  "sigroot-eth",
  "zeroize",
 ]
