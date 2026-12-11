@@ -25,15 +25,26 @@ pub(crate) fn read_file<T>(
 	parse(text).map_err(|source| Error::Field { option, source })
 }
 
-/// Reads all of `source` into `buf` and returns it as text.
-///
-/// The buffer belongs to the caller, who decides how it is cleared. `source` must be shorter than
-/// `buf`: a full buffer means that there may be more.
+/// Reads all of `source` into `buf` and returns it as text, under the rules of [`read_bytes`].
 pub(crate) fn read_text<'a>(
 	source: &mut impl Read,
 	buf: &'a mut [u8],
 	option: &'static str,
 ) -> Result<&'a str, Error> {
+	let len = read_bytes(source, buf, option)?;
+	let text = buf.get(..len).unwrap_or_default();
+	std::str::from_utf8(text).map_err(|_| Error::NotText { option })
+}
+
+/// Reads all of `source` into `buf` and returns the length.
+///
+/// The buffer belongs to the caller, who decides how it is cleared. `source` must be shorter than
+/// `buf`: a full buffer means that there may be more.
+pub(crate) fn read_bytes(
+	source: &mut impl Read,
+	buf: &mut [u8],
+	option: &'static str,
+) -> Result<usize, Error> {
 	let mut len = 0usize;
 	loop {
 		let free = buf.get_mut(len..).unwrap_or_default();
@@ -41,14 +52,12 @@ pub(crate) fn read_text<'a>(
 			return Err(Error::TooLong { option });
 		}
 		match source.read(free) {
-			Ok(0) => break,
+			Ok(0) => return Ok(len),
 			Ok(read) => len = len.saturating_add(read),
 			Err(error) if error.kind() == ErrorKind::Interrupted => {},
 			Err(source) => return Err(Error::File { option, source }),
 		}
 	}
-	let text = buf.get(..len).unwrap_or_default();
-	std::str::from_utf8(text).map_err(|_| Error::NotText { option })
 }
 
 /// Parses an unsigned decimal number. Unlike `str::parse`, does not accept a leading `+`.

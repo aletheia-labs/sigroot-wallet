@@ -16,11 +16,14 @@ pub(crate) fn obtain(
 	writeln!(stderr, "Type 'yes' to sign, anything else to cancel:")
 		.and_then(|()| stderr.flush())
 		.map_err(Error::Prompt)?;
-	// One byte more than `yes` and a line break, so that a longer line does not match.
+	if confirmed("yes", stdin)? { Ok(()) } else { Err(Error::Cancelled) }
+}
+
+/// Reads one line and checks that it is exactly `expected`.
+pub(crate) fn confirmed(expected: &str, stdin: &mut impl BufRead) -> Result<bool, Error> {
+	// One byte more than the answer and a line break, so that a longer line does not match.
+	let limit = u64::try_from(expected.len()).unwrap_or(u64::MAX).saturating_add(2);
 	let mut answer = Vec::new();
-	stdin.take(5).read_until(b'\n', &mut answer).map_err(Error::Input)?;
-	match answer.as_slice() {
-		b"yes" | b"yes\n" => Ok(()),
-		_ => Err(Error::Cancelled),
-	}
+	stdin.take(limit).read_until(b'\n', &mut answer).map_err(Error::Input)?;
+	Ok(answer.strip_suffix(b"\n").unwrap_or(&answer) == expected.as_bytes())
 }

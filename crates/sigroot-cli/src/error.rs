@@ -41,6 +41,12 @@ pub(crate) enum Error {
 	BtcPolicy(sigroot_btc::Violation),
 	OpenPolicy,
 	Cancelled,
+	Wallet(sigroot_keystore::Error),
+	/// Files in the wallet directory that are not valid wallets; each was reported before.
+	WalletFiles,
+	/// No default wallet directory.
+	NoHome,
+	NotDeleted,
 }
 
 impl Error {
@@ -48,7 +54,7 @@ impl Error {
 		match self {
 			Self::Usage(_) => EXIT_USAGE,
 			Self::EthPolicy(_) | Self::BtcPolicy(_) | Self::OpenPolicy => EXIT_POLICY,
-			Self::Cancelled => EXIT_CANCELLED,
+			Self::Cancelled | Self::NotDeleted => EXIT_CANCELLED,
 			_ => EXIT_FAILURE,
 		}
 	}
@@ -85,6 +91,10 @@ impl fmt::Display for Error {
 				f.write_str("refused by policy: --no-confirm requires a list of recipients")
 			},
 			Self::Cancelled => f.write_str("cancelled, nothing was signed"),
+			Self::Wallet(error) => write!(f, "wallet: {error}"),
+			Self::WalletFiles => f.write_str("the wallet directory has files that are not usable"),
+			Self::NoHome => f.write_str("HOME is not set; use --wallet-dir"),
+			Self::NotDeleted => f.write_str("cancelled, nothing was deleted"),
 		}
 	}
 }
@@ -92,6 +102,12 @@ impl fmt::Display for Error {
 impl From<UsageError> for Error {
 	fn from(error: UsageError) -> Self {
 		Self::Usage(error)
+	}
+}
+
+impl From<sigroot_keystore::Error> for Error {
+	fn from(error: sigroot_keystore::Error) -> Self {
+		Self::Wallet(error)
 	}
 }
 

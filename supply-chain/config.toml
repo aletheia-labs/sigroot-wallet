@@ -22,13 +22,43 @@ url = "https://raw.githubusercontent.com/aletheia-labs/sigroot/5effd1af288bbfa88
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[[exemptions.aead]]
+version = "0.6.1"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Interface that `chacha20poly1305` implements."
+
+[[exemptions.argon2]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Derives the key of a wallet file from the password."
+
 [[exemptions.autocfg]]
 version = "1.5.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.base64ct]]
+version = "1.8.3"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Required by `argon2`; the wallet does not use Base64."
+
+[[exemptions.blake2]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Hash function inside Argon2."
+
 [[exemptions.cfg-if]]
 version = "1.0.5"
 criteria = "safe-to-deploy"
+
+[[exemptions.chacha20poly1305]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Encrypts and authenticates wallet files."
+
+[[exemptions.cipher]]
+version = "0.5.2"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Interface that `chacha20` implements."
 
 [[exemptions.const-oid]]
 version = "0.10.2"
@@ -74,6 +104,11 @@ criteria = "safe-to-deploy"
 version = "0.4.15"
 criteria = "safe-to-deploy"
 
+[[exemptions.inout]]
+version = "0.2.6"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Buffers for encryption in place, required by `aead` and `cipher`."
+
 [[exemptions.k256]]
 version = "0.14.0"
 criteria = "safe-to-deploy"
@@ -81,6 +116,11 @@ criteria = "safe-to-deploy"
 [[exemptions.libc]]
 version = "0.2.191"
 criteria = "safe-to-deploy"
+
+[[exemptions.poly1305]]
+version = "0.9.1"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Authentication code inside ChaCha20-Poly1305."
 
 [[exemptions.primefield]]
 version = "0.14.0"
@@ -105,3 +145,8 @@ criteria = "safe-to-deploy"
 [[exemptions.typenum]]
 version = "1.20.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.universal-hash]]
+version = "0.6.1"
+criteria = "safe-to-deploy"
+notes = "Wallet registry only. Interface that `poly1305` implements."

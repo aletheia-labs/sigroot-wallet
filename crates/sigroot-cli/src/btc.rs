@@ -2,9 +2,8 @@
 
 use std::fmt::{self, Write as _};
 use std::io::{BufRead, Write};
-use std::path::Path;
 
-use sigroot_btc::hd::{Bip84Account, Bip86Account};
+use sigroot_btc::hd::{Bip84Account, Bip86Account, Mnemonic};
 use sigroot_btc::{
 	Address, Input, MAX_MONEY, Output, Policy, SignError, Signer, Transaction, Witness,
 };
@@ -16,7 +15,7 @@ use crate::error::Error;
 use crate::fields::{Field, FieldError, Fields, RECIPIENT, recipients};
 use crate::hex::{Hex, parse_hash};
 use crate::input::read_file;
-use crate::secret::read_mnemonic;
+use crate::wallet::read_source;
 
 const VERSION: u32 = 2;
 const LOCK_TIME: u32 = 0;
@@ -41,9 +40,14 @@ amounts are true.
 
 /// Returns an address of the account.
 pub(crate) fn address(options: &BtcAddressOptions) -> Result<String, Error> {
-	let account = Account::read(&options.mnemonic_file, options.profile)?;
+	let account = Account::derive(&read_source(&options.source)?, options.profile)?;
 	let address = account.address(options.change, options.index).map_err(Error::Crypto)?;
 	Ok(format!("{address}\n"))
+}
+
+/// Returns the first receiving address of a wallet profile.
+pub(crate) fn first_address(mnemonic: &Mnemonic, profile: Profile) -> Result<Address, Error> {
+	Account::derive(mnemonic, profile)?.address(false, 0).map_err(Error::Crypto)
 }
 
 /// Returns the signed transaction in hex, after the policy check and the user's consent.
@@ -60,7 +64,7 @@ pub(crate) fn sign(
 	}
 
 	// The mnemonic is read only for a transaction that the policy allows.
-	let account = Account::read(&options.mnemonic_file, options.profile)?;
+	let account = Account::derive(&read_source(&options.source)?, options.profile)?;
 	let outputs = payment.outputs(|index| account.address(true, index)).map_err(Error::Crypto)?;
 	let tx = payment.transaction(&outputs)?;
 	let preview = preview(&tx, options.profile)?;
@@ -81,11 +85,10 @@ enum Account {
 }
 
 impl Account {
-	fn read(mnemonic_file: &Path, profile: Profile) -> Result<Self, Error> {
-		let mnemonic = read_mnemonic(mnemonic_file)?;
+	fn derive(mnemonic: &Mnemonic, profile: Profile) -> Result<Self, Error> {
 		match profile {
-			Profile::Bip84 => Bip84Account::from_mnemonic(&mnemonic, "", 0).map(Self::Bip84),
-			Profile::Bip86 => Bip86Account::from_mnemonic(&mnemonic, "", 0).map(Self::Bip86),
+			Profile::Bip84 => Bip84Account::from_mnemonic(mnemonic, "", 0).map(Self::Bip84),
+			Profile::Bip86 => Bip86Account::from_mnemonic(mnemonic, "", 0).map(Self::Bip86),
 		}
 		.map_err(Error::Mnemonic)
 	}
