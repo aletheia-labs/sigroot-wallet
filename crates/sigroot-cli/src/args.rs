@@ -1,13 +1,17 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::PathBuf;
 
 use sigroot_btc::hd::{Bip84Account, Bip86Account};
+use sigroot_keystore::Name;
 
 use crate::input::decimal;
 
 pub(crate) const OUT: &str = "--out";
 pub(crate) const MNEMONIC_FILE: &str = "--mnemonic-file";
+pub(crate) const PASSWORD_FILE: &str = "--password-file";
+const WALLET: &str = "--wallet";
+const WALLET_DIR: &str = "--wallet-dir";
 pub(crate) const TX: &str = "--tx";
 pub(crate) const POLICY: &str = "--policy";
 const INDEX: &str = "--index";
@@ -31,12 +35,34 @@ pub(crate) enum Command {
 	EthSign(EthSignOptions),
 	BtcAddress(BtcAddressOptions),
 	BtcSign(BtcSignOptions),
+	WalletCreate(UnlockOptions),
+	WalletImport { wallet: UnlockOptions, mnemonic_file: PathBuf },
+	WalletList { dir: Option<PathBuf> },
+	WalletShow(UnlockOptions),
+	WalletExport { wallet: UnlockOptions, out: PathBuf },
+	WalletDelete { name: Name, dir: Option<PathBuf> },
+}
+
+/// A wallet of the registry and its password.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct UnlockOptions {
+	pub(crate) name: Name,
+	/// `None` means the default directory.
+	pub(crate) dir: Option<PathBuf>,
+	pub(crate) password_file: PathBuf,
+}
+
+/// Where a mnemonic comes from.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+	File(PathBuf),
+	Wallet(UnlockOptions),
 }
 
 /// Where an Ethereum key comes from.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Account {
-	pub(crate) mnemonic_file: PathBuf,
+	pub(crate) source: Source,
 	pub(crate) index: u32,
 }
 
@@ -57,7 +83,7 @@ pub(crate) enum Profile {
 }
 
 impl Profile {
-	const ALL: [Self; 2] = [Self::Bip84, Self::Bip86];
+	pub(crate) const ALL: [Self; 2] = [Self::Bip84, Self::Bip86];
 
 	pub(crate) fn name(self) -> &'static str {
 		match self {
@@ -70,7 +96,7 @@ impl Profile {
 /// Options of `btc address`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BtcAddressOptions {
-	pub(crate) mnemonic_file: PathBuf,
+	pub(crate) source: Source,
 	pub(crate) profile: Profile,
 	pub(crate) change: bool,
 	pub(crate) index: u32,
@@ -79,7 +105,7 @@ pub(crate) struct BtcAddressOptions {
 /// Options of `btc sign`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BtcSignOptions {
-	pub(crate) mnemonic_file: PathBuf,
+	pub(crate) source: Source,
 	pub(crate) profile: Profile,
 	pub(crate) tx: PathBuf,
 	pub(crate) policy: PathBuf,
@@ -91,9 +117,15 @@ pub(crate) struct BtcSignOptions {
 pub(crate) enum UsageError {
 	/// Unknown or surplus argument at a position counted from 1.
 	Unexpected(usize),
-	/// No command after the name of a chain.
+	/// No command after the name of a chain, or after `wallet`.
 	MissingCommand(&'static str),
 	MissingOption(&'static str),
+	/// Neither a mnemonic file nor a wallet.
+	MissingSource,
+	MissingName,
+	InvalidName,
+	/// Options that exclude each other.
+	Conflict(&'static str, &'static str),
 	MissingValue(&'static str),
 	Repeated(&'static str),
 	InvalidIndex,
@@ -105,6 +137,12 @@ impl fmt::Display for UsageError {
 		match self {
 			Self::Unexpected(position) => write!(f, "unexpected argument at position {position}"),
 			Self::MissingCommand(chain) => write!(f, "missing command after {chain}"),
+			Self::MissingSource => write!(f, "missing option {MNEMONIC_FILE} or {WALLET}"),
+			Self::MissingName => f.write_str("missing wallet name"),
+			Self::InvalidName => sigroot_keystore::Error::Name.fmt(f),
+			Self::Conflict(first, second) => {
+				write!(f, "{first} cannot be combined with {second}")
+			},
 			Self::MissingOption(option) => write!(f, "missing option {option}"),
 			Self::MissingValue(option) => write!(f, "missing value of {option}"),
 			Self::Repeated(option) => write!(f, "repeated option {option}"),
@@ -134,6 +172,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
 		},
 		Some("eth") => return parse_eth(args),
 		Some("btc") => return parse_btc(args),
+		Some("wallet") => return parse_wallet(args),
 		_ => return Err(UsageError::Unexpected(position)),
 	};
 	match args.next() {
@@ -146,12 +185,12 @@ fn parse_eth(mut args: impl Iterator<Item = (OsString, usize)>) -> Result<Comman
 	let (command, position) = args.next().ok_or(UsageError::MissingCommand("eth"))?;
 	match command.to_str() {
 		Some("address") => {
-			let mut options = Options::parse(args, &[MNEMONIC_FILE, INDEX])?;
+			let mut options = Options::parse_with_source(args, &[INDEX])?;
 			Ok(Command::EthAddress { account: options.account()? })
 		},
 		Some("sign") => {
-			let allowed = [MNEMONIC_FILE, TX, POLICY, INDEX, NO_CONFIRM];
-			let mut options = Options::parse(args, &allowed)?;
+			let allowed = [TX, POLICY, INDEX, NO_CONFIRM];
+			let mut options = Options::parse_with_source(args, &allowed)?;
 			Ok(Command::EthSign(EthSignOptions {
 				account: options.account()?,
 				tx: options.path(TX)?,
@@ -167,19 +206,19 @@ fn parse_btc(mut args: impl Iterator<Item = (OsString, usize)>) -> Result<Comman
 	let (command, position) = args.next().ok_or(UsageError::MissingCommand("btc"))?;
 	match command.to_str() {
 		Some("address") => {
-			let mut options = Options::parse(args, &[MNEMONIC_FILE, PROFILE, CHANGE, INDEX])?;
+			let mut options = Options::parse_with_source(args, &[PROFILE, CHANGE, INDEX])?;
 			Ok(Command::BtcAddress(BtcAddressOptions {
-				mnemonic_file: options.path(MNEMONIC_FILE)?,
+				source: options.source()?,
 				profile: options.profile()?,
 				change: options.take(CHANGE).is_some(),
 				index: options.index()?,
 			}))
 		},
 		Some("sign") => {
-			let allowed = [MNEMONIC_FILE, PROFILE, TX, POLICY, NO_CONFIRM];
-			let mut options = Options::parse(args, &allowed)?;
+			let allowed = [PROFILE, TX, POLICY, NO_CONFIRM];
+			let mut options = Options::parse_with_source(args, &allowed)?;
 			Ok(Command::BtcSign(BtcSignOptions {
-				mnemonic_file: options.path(MNEMONIC_FILE)?,
+				source: options.source()?,
 				profile: options.profile()?,
 				tx: options.path(TX)?,
 				policy: options.path(POLICY)?,
@@ -188,6 +227,54 @@ fn parse_btc(mut args: impl Iterator<Item = (OsString, usize)>) -> Result<Comman
 		},
 		_ => Err(UsageError::Unexpected(position)),
 	}
+}
+
+fn parse_wallet(mut args: impl Iterator<Item = (OsString, usize)>) -> Result<Command, UsageError> {
+	let (command, position) = args.next().ok_or(UsageError::MissingCommand("wallet"))?;
+	match command.to_str() {
+		Some("create") => {
+			let (name, mut options) = parse_named(args, &[PASSWORD_FILE, WALLET_DIR])?;
+			Ok(Command::WalletCreate(options.unlock(name)?))
+		},
+		Some("import") => {
+			let allowed = [PASSWORD_FILE, WALLET_DIR, MNEMONIC_FILE];
+			let (name, mut options) = parse_named(args, &allowed)?;
+			Ok(Command::WalletImport {
+				wallet: options.unlock(name)?,
+				mnemonic_file: options.path(MNEMONIC_FILE)?,
+			})
+		},
+		Some("list") => {
+			let mut options = Options::parse(args, &[WALLET_DIR])?;
+			Ok(Command::WalletList { dir: options.wallet_dir() })
+		},
+		Some("show") => {
+			let (name, mut options) = parse_named(args, &[PASSWORD_FILE, WALLET_DIR])?;
+			Ok(Command::WalletShow(options.unlock(name)?))
+		},
+		Some("export") => {
+			let (name, mut options) = parse_named(args, &[PASSWORD_FILE, WALLET_DIR, OUT])?;
+			Ok(Command::WalletExport { wallet: options.unlock(name)?, out: options.path(OUT)? })
+		},
+		Some("delete") => {
+			let (name, mut options) = parse_named(args, &[WALLET_DIR])?;
+			Ok(Command::WalletDelete { name, dir: options.wallet_dir() })
+		},
+		_ => Err(UsageError::Unexpected(position)),
+	}
+}
+
+/// Parses a wallet name followed by options.
+fn parse_named(
+	mut args: impl Iterator<Item = (OsString, usize)>,
+	allowed: &[&'static str],
+) -> Result<(Name, Options), UsageError> {
+	let (name, _) = args.next().ok_or(UsageError::MissingName)?;
+	Ok((parse_name(&name)?, Options::parse(args, allowed)?))
+}
+
+fn parse_name(name: &OsStr) -> Result<Name, UsageError> {
+	name.to_str().and_then(|name| Name::parse(name).ok()).ok_or(UsageError::InvalidName)
 }
 
 /// Options found on the command line, each at most once.
@@ -222,6 +309,38 @@ impl Options {
 		Ok(Self(found))
 	}
 
+	/// Also allows the options that say where the mnemonic comes from.
+	fn parse_with_source(
+		args: impl Iterator<Item = (OsString, usize)>,
+		allowed: &[&'static str],
+	) -> Result<Self, UsageError> {
+		Self::parse(args, &[&[MNEMONIC_FILE, WALLET, PASSWORD_FILE, WALLET_DIR], allowed].concat())
+	}
+
+	/// Returns the source of the mnemonic, which must be given in exactly one way.
+	fn source(&mut self) -> Result<Source, UsageError> {
+		let mut of_wallet = [WALLET, PASSWORD_FILE, WALLET_DIR].into_iter();
+		let of_wallet = of_wallet.find(|option| self.0.iter().any(|(name, _)| name == option));
+		match (self.take(MNEMONIC_FILE), of_wallet) {
+			(Some(_), Some(option)) => Err(UsageError::Conflict(MNEMONIC_FILE, option)),
+			(Some(path), None) => Ok(Source::File(path.into())),
+			(None, None) => Err(UsageError::MissingSource),
+			(None, Some(_)) => {
+				let name = self.take(WALLET).ok_or(UsageError::MissingOption(WALLET))?;
+				self.unlock(parse_name(&name)?).map(Source::Wallet)
+			},
+		}
+	}
+
+	fn unlock(&mut self, name: Name) -> Result<UnlockOptions, UsageError> {
+		let password_file = self.path(PASSWORD_FILE)?;
+		Ok(UnlockOptions { name, dir: self.wallet_dir(), password_file })
+	}
+
+	fn wallet_dir(&mut self) -> Option<PathBuf> {
+		self.take(WALLET_DIR).map(PathBuf::from)
+	}
+
 	fn take(&mut self, option: &str) -> Option<OsString> {
 		let position = self.0.iter().position(|(name, _)| *name == option)?;
 		Some(self.0.swap_remove(position).1)
@@ -232,7 +351,7 @@ impl Options {
 	}
 
 	fn account(&mut self) -> Result<Account, UsageError> {
-		Ok(Account { mnemonic_file: self.path(MNEMONIC_FILE)?, index: self.index()? })
+		Ok(Account { source: self.source()?, index: self.index()? })
 	}
 
 	fn index(&mut self) -> Result<u32, UsageError> {
@@ -264,7 +383,7 @@ mod tests {
 	}
 
 	fn account(index: u32) -> Account {
-		Account { mnemonic_file: "m".into(), index }
+		Account { source: Source::File("m".into()), index }
 	}
 
 	#[test]
@@ -302,8 +421,8 @@ mod tests {
 		for (name, profile) in [("btc-bip84-v1", Profile::Bip84), ("btc-bip86-v1", Profile::Bip86)]
 		{
 			let options = |change, index| {
-				let mnemonic_file = "m".into();
-				Ok(Command::BtcAddress(BtcAddressOptions { mnemonic_file, profile, change, index }))
+				let source = Source::File("m".into());
+				Ok(Command::BtcAddress(BtcAddressOptions { source, profile, change, index }))
 			};
 			let address = format!("btc address --profile {name} --mnemonic-file m");
 			assert_eq!(parse_str(&address), options(false, 0));
@@ -313,7 +432,7 @@ mod tests {
 				assert_eq!(
 					parse_str(&format!("{sign} --profile {name}")),
 					Ok(Command::BtcSign(BtcSignOptions {
-						mnemonic_file: "m".into(),
+						source: Source::File("m".into()),
 						profile,
 						tx: "t".into(),
 						policy: "p".into(),
@@ -321,6 +440,72 @@ mod tests {
 					}))
 				);
 			}
+		}
+	}
+
+	fn unlock(dir: Option<&str>) -> Result<UnlockOptions, UsageError> {
+		let name = parse_name("w".as_ref())?;
+		Ok(UnlockOptions { name, dir: dir.map(PathBuf::from), password_file: "p".into() })
+	}
+
+	#[test]
+	fn parses_wallet_commands() -> Result<(), UsageError> {
+		let dir = Some(PathBuf::from("d"));
+		for (args, command) in [
+			("wallet create w --password-file p", Command::WalletCreate(unlock(None)?)),
+			(
+				"wallet import w --wallet-dir d --mnemonic-file m --password-file p",
+				Command::WalletImport { wallet: unlock(Some("d"))?, mnemonic_file: "m".into() },
+			),
+			("wallet list", Command::WalletList { dir: None }),
+			("wallet list --wallet-dir d", Command::WalletList { dir: dir.clone() }),
+			("wallet show w --password-file p", Command::WalletShow(unlock(None)?)),
+			(
+				"wallet export w --password-file p --out o",
+				Command::WalletExport { wallet: unlock(None)?, out: "o".into() },
+			),
+			(
+				"wallet delete w --wallet-dir d",
+				Command::WalletDelete { name: parse_name("w".as_ref())?, dir },
+			),
+			(
+				"eth address --wallet w --password-file p --wallet-dir d --index 1",
+				Command::EthAddress {
+					account: Account { source: Source::Wallet(unlock(Some("d"))?), index: 1 },
+				},
+			),
+		] {
+			assert_eq!(parse_str(args)?, command, "{args}");
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn rejects_invalid_wallet_arguments() {
+		for (args, error) in [
+			("wallet", UsageError::MissingCommand("wallet")),
+			("wallet x", UsageError::Unexpected(2)),
+			("wallet list w", UsageError::Unexpected(3)),
+			("wallet create", UsageError::MissingName),
+			("wallet create --password-file p", UsageError::InvalidName),
+			("wallet create w", UsageError::MissingOption(PASSWORD_FILE)),
+			("wallet create w --password-file p --out o", UsageError::Unexpected(6)),
+			("wallet import w --password-file p", UsageError::MissingOption(MNEMONIC_FILE)),
+			("wallet export w --password-file p", UsageError::MissingOption(OUT)),
+			("wallet delete w --password-file p", UsageError::Unexpected(4)),
+			("eth address --wallet w", UsageError::MissingOption(PASSWORD_FILE)),
+			("eth address --password-file p", UsageError::MissingOption(WALLET)),
+			("eth address --wallet W --password-file p", UsageError::InvalidName),
+			(
+				"eth address --wallet w --password-file p --mnemonic-file m",
+				UsageError::Conflict(MNEMONIC_FILE, WALLET),
+			),
+			(
+				"eth address --mnemonic-file m --wallet-dir d",
+				UsageError::Conflict(MNEMONIC_FILE, WALLET_DIR),
+			),
+		] {
+			assert_eq!(parse_str(args), Err(error), "{args}");
 		}
 	}
 
@@ -349,7 +534,7 @@ mod tests {
 			("btc address --change --change", UsageError::Repeated(CHANGE)),
 			("btc sign --index 0", UsageError::Unexpected(3)),
 			("btc sign --change", UsageError::Unexpected(3)),
-			("eth address --index 0", UsageError::MissingOption(MNEMONIC_FILE)),
+			("eth address --index 0", UsageError::MissingSource),
 			("eth address --mnemonic-file m --no-confirm", UsageError::Unexpected(5)),
 			("eth sign --mnemonic-file m --policy p", UsageError::MissingOption(TX)),
 			("eth sign --mnemonic-file m --tx t", UsageError::MissingOption(POLICY)),

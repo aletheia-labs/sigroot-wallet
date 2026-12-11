@@ -11,8 +11,18 @@ repository = "https://github.com/aletheia-labs/sigroot-wallet"
 publish = false
 
 [workspace.dependencies]
+argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }
+blake2 = { version = "0.11.0", default-features = false, features = [
+	"zeroize",
+] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = [
+	"zeroize",
+] }
 sigroot-btc = { git = "https://github.com/aletheia-labs/sigroot", rev = "5effd1af288bbfa8814554ddcee654151155e35d", version = "0.1.0", default-features = false }
+sigroot-core = { git = "https://github.com/aletheia-labs/sigroot", rev = "5effd1af288bbfa8814554ddcee654151155e35d", version = "0.1.0", default-features = false }
 sigroot-eth = { git = "https://github.com/aletheia-labs/sigroot", rev = "5effd1af288bbfa8814554ddcee654151155e35d", version = "0.1.0", default-features = false }
+sigroot-hd = { git = "https://github.com/aletheia-labs/sigroot", rev = "5effd1af288bbfa8814554ddcee654151155e35d", version = "0.1.0", default-features = false }
+sigroot-keystore = { path = "crates/sigroot-keystore", version = "0.1.0" }
 zeroize = { version = "1.9.2", default-features = false }
 
 [workspace.lints.rust]
@@ -37,6 +47,13 @@ cast_possible_wrap = "deny"
 cast_sign_loss = "deny"
 missing_errors_doc = "deny"
 missing_panics_doc = "deny"
+
+# Without optimization, every password check in the tests would take seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Panics unwind, so that destructors which clear secrets can run.
 [profile.release]

@@ -11,7 +11,8 @@ publish.workspace = true
 [dependencies]
 sigroot-btc = { workspace = true, features = ["p2wpkh", "std", "taproot"] }
 sigroot-eth = { workspace = true, features = ["mnemonic", "std"] }
-zeroize.workspace = true
+sigroot-keystore.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
 
 [[bin]]
 name = "sigroot"

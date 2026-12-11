@@ -51,11 +51,12 @@ impl Dir {
 		fs::set_permissions(path, Permissions::from_mode(0o600))
 	}
 
-	/// Runs the binary in this directory and checks that no test mnemonic word is printed.
+	/// Runs the binary in this directory, which is also its home directory, and checks that no test mnemonic word is printed.
 	pub(crate) fn run(&self, args: &[&str], stdin: &str) -> io::Result<Run> {
 		let mut child = Command::new(env!("CARGO_BIN_EXE_sigroot"))
 			.args(args)
 			.current_dir(&self.0)
+			.env("HOME", &self.0)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped())

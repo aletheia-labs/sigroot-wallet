@@ -4,7 +4,8 @@ use std::io::{BufRead, Write};
 
 use sigroot_eth::{
 	AccessList, Address, Calls, ChainId, Eip1559Tx, Payload, Policy, Signer, SigningKey,
-	Transaction, U256, hd,
+	Transaction, U256,
+	hd::{self, Mnemonic},
 };
 
 use crate::amount::Wei;
@@ -14,7 +15,7 @@ use crate::error::Error;
 use crate::fields::{FieldError, Fields, RECIPIENT, recipients};
 use crate::hex::Hex;
 use crate::input::read_file;
-use crate::secret::read_mnemonic;
+use crate::wallet::read_source;
 
 /// Gas used by a transfer without call data; a lower limit makes the transaction invalid.
 const MIN_GAS_LIMIT: u64 = 21_000;
@@ -33,6 +34,11 @@ const MAX_FEE: &str = "max-fee-wei";
 /// Returns the address of an account.
 pub(crate) fn address(account: &Account) -> Result<String, Error> {
 	Ok(format!("{}\n", signing_key(account)?.address()))
+}
+
+/// Returns the name of the wallet profile and the first address.
+pub(crate) fn first_address(mnemonic: &Mnemonic) -> Result<(&'static str, Address), Error> {
+	Ok((hd::PROFILE, derive(mnemonic, 0)?.address()))
 }
 
 /// Returns the signed transaction in hex, after the policy check and the user's consent.
@@ -57,8 +63,11 @@ pub(crate) fn sign(
 }
 
 fn signing_key(account: &Account) -> Result<SigningKey, Error> {
-	let mnemonic = read_mnemonic(&account.mnemonic_file)?;
-	hd::derive_from_mnemonic(&mnemonic, "", account.index).map_err(Error::Mnemonic)
+	derive(&read_source(&account.source)?, account.index)
+}
+
+fn derive(mnemonic: &Mnemonic, index: u32) -> Result<SigningKey, Error> {
+	hd::derive_from_mnemonic(mnemonic, "", index).map_err(Error::Mnemonic)
 }
 
 fn sign_verified(tx: &Eip1559Tx<'_>, key: &SigningKey) -> Result<String, sigroot_eth::Error> {
